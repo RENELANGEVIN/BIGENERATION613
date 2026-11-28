@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyse bi-génération – aide à la décision</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1f2a2e;--mute:#66737a;--line:#e1ddd3;--acc:#2f6b4f;--acc2:#e8f1ec;--warn:#9a5b00;--warnbg:#fff6e5;--neg:#a33b2b;--e1:#2f6b4f;--e2:#3d5a8a}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--ink);color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:600;flex:1}
+header .st{font-size:12px;opacity:.8}
+nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:11px 14px;font:inherit;font-size:14px;color:var(--mute);white-space:nowrap;cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px}
+.card h3{font-size:14px;margin:16px 0 8px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px 16px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:13px}
+label.f>span{color:var(--mute)}
+label.f small{color:var(--mute);font-size:11.5px}
+.in{display:flex;align-items:center;gap:6px}
+.in em{font-style:normal;color:var(--mute);font-size:13px}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;width:100%;min-width:0}
+input[type=checkbox]{width:auto}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc2);border-color:var(--acc)}
+textarea{min-height:140px}
+.outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-top:14px}
+.o{background:var(--acc2);border-radius:8px;padding:9px 11px}
+.o span{display:block;font-size:12px;color:var(--mute)}
+.o b{font-size:17px;font-variant-numeric:tabular-nums}
+.o.big b{font-size:21px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:12px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td input,td select{padding:5px 7px}
+.tw{overflow-x:auto}
+.btn{font:inherit;font-size:14px;padding:8px 13px;border-radius:7px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+.btn.s{background:#fff;color:var(--acc)}
+.btn.x{border:0;background:none;color:var(--neg);padding:4px 8px;font-size:18px;line-height:1}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.note{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
+.hint{color:var(--mute);font-size:13px;margin:4px 0 10px}
+.e1{color:var(--e1);font-weight:600}.e2{color:var(--e2);font-weight:600}
+.neg{color:var(--neg)}
+.sc{border-left:4px solid var(--acc)}
+.cmp td:first-child{color:var(--mute);font-size:13px}
+.cmp th{font-size:13px;color:var(--ink)}
+.formula{font-size:12px;color:var(--mute);margin-top:8px}
+ul.chk{padding-left:18px;margin:6px 0}ul.chk li{margin:3px 0}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:20}
+.toast.on{opacity:1}
+@media print{nav,header .row,.btn{display:none}body{background:#fff}.card{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="titre">Analyse bi-génération</h1>
+  <span class="st" id="statut">Aucun fichier chargé</span>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ======================================================================
+   Analyse bi-génération – outil d'aide à la décision
+   Aucune donnée personnelle n'est contenue dans ce fichier.
+   Les données vivent uniquement dans un fichier JSON (optionnellement
+   chiffré AES-256) que l'utilisateur importe / exporte lui-même.
+   ====================================================================== */
+
+const DEFAULT = () => ({
+  format: "bigen-v1",
+  meta: { titre: "Projet bi-génération", derniereMaj: null },
+  parties: { e1: "Équipe 1 (parents)", e2: "Équipe 2 (acheteurs)", autresEnfants: 2 },
+  propriete: {
+    modeValeur: "pro", evalPro: null, evalCout: null, roleMunicipal: null, valeurManuelle: null,
+    acresEvalues: null, acresTotal: null, valeurAcreBoise: null, inclureBoise: true,
+    ajustementAge: 0, appreciation: 3, dateTransaction: "", commissionPct: 5, fraisVenteAutres: 0,
+    valeurNonCouverte: null, pbrNonCouverte: null
+  },
+  hypotheque: { preteur: "", solde: null, taux: null, paiement: null, frequence: 52, echeance: "", penalite: null },
+  agrandissement: {
+    superficie: null, coutPi2: null, autoConstructionPct: 0, imprevusPct: 10, taxesPct: 0,
+    subvention: 0, valeurAjouteePct: 75,
+    postes: [
+      { nom: "Architecte – plans et devis", montant: null },
+      { nom: "Arpenteur – plan d'implantation", montant: null },
+      { nom: "Permis municipal", montant: null },
+      { nom: "Démolition", montant: null },
+      { nom: "Réfection de fondation", montant: null },
+      { nom: "Fosse septique (si requise)", montant: null }
+    ]
+  },
+  chauffage: {
+    actif: true, achat: null, installation: null, conduites: null, autres: null,
+    entretienAnnuel: null, surprimeAssurance: null, kWhPompe: null, tarifKWh: null,
+    cordesAn: null, valeurCorde: null, boisAchete: false, heuresParCorde: null,
+    kWhEvites: null, coutActuelEvite: null, pctInvestE1: 50, pctAnnuelE1: 50
+  },
+  equipements: [],
+  repartition: { superficieE1: null, superficieE2: null, occupantsE1: 2, occupantsE2: 2 },
+  charges: [],
+  projection: { actualisation: 3, horizon: 20 },
+  scenarios: [nouveauScenario("A – Vente à la valeur marchande")],
+  notes: ""
+});
+
+function nouveauScenario(nom) {
+  return {
+    nom: nom || "Nouveau scénario", prixVente: null, fraisTransaction: 2500, droitsMutation: 0,
+    partAgrandE1: 100, proprieteE1Pct: 0, valeurLocativeE1: null, anneesOccupationE1: 15,
+    contributionMensuelleE1: 0, misefondsE2: null, tauxHypE2: 4.5, amortE2: 25, notes: ""
+  };
+}
+
+const STATUTS_EQ = [
+  ["conserve", "Conservé par équipe 1"], ["inclus", "Inclus dans la vente"], ["vendu", "Vendu à équipe 2"],
+  ["donne", "Donné à équipe 2"], ["partage", "Copropriété (partagé)"], ["acheter", "À acheter (nouveau)"]
+];
+const CLES = [
+  ["superficie", "Superficie"], ["occupants", "Occupants"], ["egal", "50 / 50"],
+  ["e1", "100 % équipe 1"], ["e2", "100 % équipe 2"], ["pct", "% personnalisé"]
+];
+
+let S = DEFAULT();
+let dirty = false, fichierNom = "bigen-donnees", tab = "dash", projSc = 0;
+
+/* ---------------- utilitaires ---------------- */
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n = v => { v = Number(v); return isFinite(v) ? v : 0; };
+function get(o, p) { return p.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o); }
+function set(o, p, v) { const ks = p.split("."); const last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; }
+function merge(base, src) {
+  if (Array.isArray(base)) return Array.isArray(src) ? src : base;
+  if (base && typeof base === "object") {
+    const out = { ...base };
+    if (src && typeof src === "object") for (const k of Object.keys(src)) out[k] = (k in base) ? merge(base[k], src[k]) : src[k];
+    return out;
+  }
+  return src === undefined ? base : src;
+}
+const nfM = new Intl.NumberFormat("fr-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
+const nfM2 = new Intl.NumberFormat("fr-CA", { style: "currency", currency: "CAD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nf1 = new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 1 });
+function fmt(v, f) {
+  if (v == null || (typeof v === "number" && !isFinite(v))) return "—";
+  switch (f) {
+    case "m": return nfM.format(v);
+    case "m2": return nfM2.format(v);
+    case "pct": return nf1.format(v) + " %";
+    case "ans": return nf1.format(v) + " ans";
+    case "h": return nf1.format(v) + " h";
+    case "n": return nf1.format(v);
+    default: return String(v);
+  }
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 2600); }
+function pvFactor(d, years) { d = d / 100; return d > 0 ? (1 - Math.pow(1 + d, -years)) / d : years; }
+function ratePeriod(annualPct, perYear) { const r = n(annualPct) / 100; return r > 0 ? Math.pow(1 + r / 2, 2 / perYear) - 1 : 0; } // composition semestrielle (Canada)
+function balance(S0, i, P, k) { if (k <= 0) return S0; const b = i ? S0 * Math.pow(1 + i, k) - P * (Math.pow(1 + i, k) - 1) / i : S0 - P * k; return Math.max(0, b); }
+
+/* ---------------- calculs ---------------- */
+function compute() {
+  const R = {};
+  const p = S.propriete;
+  const base = { pro: n(p.evalPro), role: n(p.roleMunicipal), cout: n(p.evalCout), manuel: n(p.valeurManuelle) }[p.modeValeur] || 0;
+  const acresExc = Math.max(0, n(p.acresTotal) - n(p.acresEvalues));
+  const boiseApplicable = p.modeValeur === "pro" || p.modeValeur === "cout";
+  const boise = (p.inclureBoise && boiseApplicable) ? acresExc * n(p.valeurAcreBoise) : 0;
+  const jvm = base + boise + n(p.ajustementAge);
+  const gain = Math.max(0, n(p.valeurNonCouverte) - n(p.pbrNonCouverte));
+  R.prop = { base, acresExc, boise, jvm, gain, gainImposable: gain * 0.5 };
+
+  // Hypothèque actuelle
+  const h = S.hypotheque, fr = n(h.frequence) || 52, i = ratePeriod(h.taux, fr), S0 = n(h.solde), P = n(h.paiement);
+  let N = null;
+  if (S0 > 0 && P > 0) { if (!i) N = S0 / P; else if (S0 * i < P) N = -Math.log(1 - S0 * i / P) / Math.log(1 + i); else N = Infinity; }
+  let k = 0;
+  if (p.dateTransaction) { const d = (new Date(p.dateTransaction) - new Date()) / 864e5; k = Math.max(0, d / 365.25 * fr); }
+  const soldeTx = balance(S0, i, P, k);
+  const interetsAn1 = S0 > 0 ? P * fr - (S0 - balance(S0, i, P, fr)) : null;
+  let kEch = null; if (h.echeance) { kEch = Math.max(0, (new Date(h.echeance) - new Date()) / 864e5 / 365.25 * fr); }
+  R.hyp = {
+    paiementAnnuel: P * fr, paiementMensuelEq: P * fr / 12, N, anneesRestantes: N == null ? null : N / fr,
+    interetsAn1, soldeTx, soldeEcheance: kEch == null ? null : balance(S0, i, P, kEch), penalite: n(h.penalite)
+  };
+
+  // Agrandissement
+  const a = S.agrandissement;
+  const constrBase = n(a.superficie) * n(a.coutPi2);
+  const autoEco = constrBase * n(a.autoConstructionPct) / 100;
+  const constrNet = constrBase - autoEco;
+  const postes = a.postes.reduce((s, x) => s + n(x.montant), 0);
+  const sousTotal = constrNet + postes;
+  const imprevus = sousTotal * n(a.imprevusPct) / 100;
+  const taxes = (sousTotal + imprevus) * n(a.taxesPct) / 100;
+  const total = Math.max(0, sousTotal + imprevus + taxes - n(a.subvention));
+  R.agr = { constrBase, autoEco, constrNet, postes, sousTotal, imprevus, taxes, total, valeurAjoutee: total * n(a.valeurAjouteePct) / 100 };
+
+  // Chauffage (fournaise extérieure)
+  const c = S.chauffage;
+  const invest = c.actif ? n(c.achat) + n(c.installation) + n(c.conduites) + n(c.autres) : 0;
+  const annuel = c.actif ? n(c.entretienAnnuel) + n(c.surprimeAssurance) + n(c.kWhPompe) * n(c.tarifKWh) + (c.boisAchete ? n(c.cordesAn) * n(c.valeurCorde) : 0) : 0;
+  const economie = c.actif ? n(c.kWhEvites) * n(c.tarifKWh) + n(c.coutActuelEvite) : 0;
+  const netChf = economie - annuel;
+  R.chf = {
+    invest, annuel, economie, net: netChf, retour: netChf > 0 && invest > 0 ? invest / netChf : null,
+    valeurBois: n(c.cordesAn) * n(c.valeurCorde), heures: n(c.cordesAn) * n(c.heuresParCorde),
+    investE1: invest * n(c.pctInvestE1) / 100, investE2: invest * (1 - n(c.pctInvestE1) / 100),
+    annuelNetE1: -netChf * n(c.pctAnnuelE1) / 100, annuelNetE2: -netChf * (1 - n(c.pctAnnuelE1) / 100)
+  };
+
+  // Équipements
+  const eq = { avantage: 0, venteCash: 0, achatsE1: 0, achatsE2: 0, entretienE1: 0, entretienE2: 0, valeurTotale: 0 };
+  for (const x of S.equipements) {
+    const v = n(x.valeur), pc = n(x.pctE1) / 100, ent = n(x.entretienAnnuel);
+    if (x.statut !== "acheter") eq.valeurTotale += v;
+    switch (x.statut) {
+      case "conserve": eq.entretienE1 += ent; break;
+      case "inclus": case "donne": eq.avantage += v; eq.entretienE2 += ent; break;
+      case "vendu": eq.venteCash += v; eq.entretienE2 += ent; break;
+      case "partage": eq.avantage += v * (1 - pc); eq.entretienE1 += ent * pc; eq.entretienE2 += ent * (1 - pc); break;
+      case "acheter": eq.achatsE1 += v * pc; eq.achatsE2 += v * (1 - pc); eq.entretienE1 += ent * pc; eq.entretienE2 += ent * (1 - pc); break;
+    }
+  }
+  R.eq = eq;
+
+  // Charges
+  const rp = S.repartition;
+  const supT = n(rp.superficieE1) + n(rp.superficieE2), occT = n(rp.occupantsE1) + n(rp.occupantsE2);
+  const partE1 = x => {
+    switch (x.cle) {
+      case "superficie": return supT ? n(rp.superficieE1) / supT : .5;
+      case "occupants": return occT ? n(rp.occupantsE1) / occT : .5;
+      case "egal": return .5; case "e1": return 1; case "e2": return 0;
+      case "pct": return n(x.pctE1) / 100; default: return .5;
+    }
+  };
+  let chE1 = 0, chE2 = 0, chT = 0;
+  R.chargesLignes = S.charges.map(x => { const t = n(x.montantAnnuel), q = partE1(x); chE1 += t * q; chE2 += t * (1 - q); chT += t; return { e1: t * q, e2: t * (1 - q), q: q * 100 }; });
+  const totE1 = chE1 + eq.entretienE1 + R.chf.annuelNetE1, totE2 = chE2 + eq.entretienE2 + R.chf.annuelNetE2;
+  R.ch = { total: chT, e1: chE1, e2: chE2, totE1, totE2, moisE1: totE1 / 12, moisE2: totE2 / 12, pctSupE1: supT ? n(rp.superficieE1) / supT * 100 : null };
+
+  // Vente à un tiers (référence)
+  R.ref = { netTiers: jvm * (1 - n(p.commissionPct) / 100) - n(p.fraisVenteAutres) - soldeTx - R.hyp.penalite };
+
+  // Scénarios
+  const d = n(S.projection.actualisation), nbAutres = n(S.parties.autresEnfants);
+  R.sc = S.scenarios.map(s => {
+    if (s.prixVente == null || s.prixVente === "") return { incomplet: true, proj: [] };
+    const prix = n(s.prixVente);
+    const don = Math.max(0, jvm - prix);
+    const pE1 = n(s.partAgrandE1) / 100, prE1 = n(s.proprieteE1Pct) / 100;
+    const agrE1 = R.agr.total * pE1, agrE2 = R.agr.total * (1 - pE1);
+    const produitNet = prix - soldeTx - R.hyp.penalite + eq.venteCash;
+    const liquiditeE1 = produitNet - agrE1 - R.chf.investE1 - eq.achatsE1;
+    const besoinE2 = prix + n(s.fraisTransaction) + n(s.droitsMutation) + agrE2 + R.chf.investE2 + eq.venteCash + eq.achatsE2;
+    const pretE2 = Math.max(0, besoinE2 - n(s.misefondsE2));
+    const im = ratePeriod(s.tauxHypE2, 12), nm = n(s.amortE2) * 12;
+    const paiementE2 = pretE2 > 0 && nm > 0 ? (im ? pretE2 * im / (1 - Math.pow(1 + im, -nm)) : pretE2 / nm) : 0;
+    const ans = n(s.anneesOccupationE1);
+    const valeurDroit = n(s.valeurLocativeE1) * pvFactor(d, ans) * (1 - prE1);
+    const loyersPV = n(s.contributionMensuelleE1) * 12 * pvFactor(d, ans);
+    const apportE1DansBienE2 = agrE1 * (1 - prE1);
+    const avantage = don + eq.avantage + apportE1DansBienE2 - (valeurDroit - loyersPV);
+    const coutMensuelE2 = paiementE2 + R.ch.moisE2 - n(s.contributionMensuelleE1);
+    const coutMensuelE1 = R.ch.moisE1 + n(s.contributionMensuelleE1);
+    // projection
+    const g = n(S.propriete.appreciation) / 100, H = Math.max(1, n(S.projection.horizon));
+    const proj = [];
+    for (let t = 0; t <= H; t += (t < 5 ? 1 : 5)) {
+      const val = (jvm + R.agr.valeurAjoutee) * Math.pow(1 + g, t);
+      const solE2 = balance(pretE2, im, paiementE2, t * 12);
+      proj.push({ t, val, avoirE1: val * prE1, solE2, avoirE2: val * (1 - prE1) - solE2 });
+    }
+    return {
+      prix, don, donPct: jvm ? don / jvm * 100 : null, agrE1, agrE2, produitNet, liquiditeE1, besoinE2, pretE2, paiementE2,
+      valeurDroit, loyersPV, apportE1DansBienE2, avantage, compensationParEnfant: Math.max(0, avantage),
+      compensationTotale: Math.max(0, avantage) * nbAutres, coutMensuelE2, coutMensuelE1,
+      ecartVsTiers: produitNet - R.ref.netTiers, proj
+    };
+  });
+  return R;
+}
+
+/* ---------------- gabarits de champs ---------------- */
+function fld(label, path, o = {}) {
+  const v = get(S, path), t = o.type || "number";
+  let inp;
+  if (t === "select") inp = `<select data-k="${path}"${o.num ? ' data-num="1"' : ""}>${o.options.map(([val, lab]) => `<option value="${esc(val)}"${String(v) === String(val) ? " selected" : ""}>${esc(lab)}</option>`).join("")}</select>`;
+  else if (t === "check") inp = `<input type="checkbox" data-k="${path}"${v ? " checked" : ""}>`;
+  else if (t === "textarea") inp = `<textarea data-k="${path}">${esc(v)}</textarea>`;
+  else inp = `<input type="${t}" data-k="${path}" value="${esc(v)}"${t === "number" ? ' step="any" inputmode="decimal"' : ""} placeholder="${esc(o.ph || "")}">`;
+  return `<label class="f"><span>${label}</span><div class="in">${inp}${o.suf ? `<em>${o.suf}</em>` : ""}</div>${o.hint ? `<small>${o.hint}</small>` : ""}</label>`;
+}
+const out = (label, path, f = "m", big) => `<div class="o${big ? " big" : ""}"><span>${label}</span><b data-o="${path}" data-f="${f}">—</b></div>`;
+const tdIn = (path, t = "number", extra = "") => `<input type="${t}" data-k="${path}" value="${esc(get(S, path))}"${t === "number" ? ' step="any" inputmode="decimal"' : ""} ${extra}>`;
+const tdSel = (path, opts) => `<select data-k="${path}">${opts.map(([v, l]) => `<option value="${v}"${get(S, path) === v ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+const E1 = () => `<span class="e1">${esc(S.parties.e1)}</span>`, E2 = () => `<span class="e2">${esc(S.parties.e2)}</span>`;
+
+/* ---------------- onglets ---------------- */
+const TABS = [
+  ["dash", "Tableau de bord"], ["prop", "Propriété"], ["hyp", "Hypothèque"], ["agr", "Agrandissement"],
+  ["chf", "Chauffage"], ["eq", "Équipements"], ["chg", "Charges"], ["sc", "Scénarios"],
+  ["proj", "Projection"], ["notes", "Notes & questions"], ["data", "Données"]
+];
+
+const VIEWS = {
+  dash() {
+    const sc = S.scenarios;
+    const rows = [
+      ["Prix d'entente", "prix", "m"], ["Écart avec la valeur marchande (don implicite)", "don", "m"], ["Écart en %", "donPct", "pct"],
+      [`Produit net pour ${esc(S.parties.e1)} (après hypothèque)`, "produitNet", "m"],
+      [`Liquidité restante ${esc(S.parties.e1)} (après contributions)`, "liquiditeE1", "m"],
+      ["Comparé à une vente à un tiers", "ecartVsTiers", "m"],
+      [`Prêt requis ${esc(S.parties.e2)}`, "pretE2", "m"], [`Paiement hypothécaire mensuel ${esc(S.parties.e2)}`, "paiementE2", "m"],
+      [`Coût mensuel total ${esc(S.parties.e2)}`, "coutMensuelE2", "m"], [`Coût mensuel total ${esc(S.parties.e1)}`, "coutMensuelE1", "m"],
+      [`Avantage net reçu par ${esc(S.parties.e2)}`, "avantage", "m"], ["Compensation suggérée par autre enfant", "compensationParEnfant", "m"]
+    ];
+    return `
+    <div class="card"><h2>Portrait</h2>
+      <div class="outs">
+        ${out("Valeur marchande retenue", "prop.jvm", "m", 1)}
+        ${out("Solde hypothécaire à la transaction", "hyp.soldeTx", "m", 1)}
+        ${out("Coût net de l'agrandissement", "agr.total", "m", 1)}
+        ${out("Fournaise extérieure – investissement", "chf.invest", "m", 1)}
+        ${out("Charges annuelles totales", "ch.total", "m")}
+        ${out(`Charges mensuelles ${esc(S.parties.e1)}`, "ch.moisE1", "m")}
+        ${out(`Charges mensuelles ${esc(S.parties.e2)}`, "ch.moisE2", "m")}
+        ${out("Net d'une vente à un tiers (référence)", "ref.netTiers", "m")}
+      </div>
+    </div>
+    <div class="card"><h2>Comparaison des scénarios</h2>
+      <div class="tw"><table class="cmp"><thead><tr><th></th>${sc.map(s => `<th class="n">${esc(s.nom)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([l, k, f]) => `<tr><td>${l}</td>${sc.map((_, i) => `<td class="n" data-o="sc.${i}.${k}" data-f="${f}">—</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <p class="formula">L'« avantage net » regroupe le rabais sur le prix, les biens donnés ou inclus, la part de l'agrandissement payée par ${E1()} dans un bien qui appartient à ${E2()}, moins la valeur du droit d'habitation conservé (net des contributions mensuelles). C'est la base d'une discussion d'équité avec les autres enfants, pas un calcul fiscal.</p>
+    </div>
+    <div class="note">Outil d'aide à la réflexion. Les aspects fiscaux (vente sous la valeur marchande entre personnes liées, exemption pour résidence principale, droits de mutation) et juridiques (convention d'indivision, droit d'habitation, testament) doivent être validés par un notaire et un fiscaliste.</div>`;
+  },
+
+  prop() {
+    return `
+    <div class="card"><h2>Parties</h2><div class="grid">
+      ${fld("Nom affiché – équipe 1", "parties.e1", { type: "text" })}
+      ${fld("Nom affiché – équipe 2", "parties.e2", { type: "text" })}
+      ${fld("Nombre d'autres enfants (équité)", "parties.autresEnfants")}
+      ${fld("Titre du projet", "meta.titre", { type: "text" })}
+    </div></div>
+    <div class="card"><h2>Sources de valeur</h2><div class="grid">
+      ${fld("Évaluation professionnelle (comparaison)", "propriete.evalPro", { suf: "$" })}
+      ${fld("Évaluation – méthode du coût", "propriete.evalCout", { suf: "$" })}
+      ${fld("Rôle municipal", "propriete.roleMunicipal", { suf: "$", hint: "Inclut toute la superficie du terrain" })}
+      ${fld("Valeur fixée manuellement", "propriete.valeurManuelle", { suf: "$" })}
+      ${fld("Valeur de base retenue", "propriete.modeValeur", { type: "select", options: [["pro", "Évaluation professionnelle"], ["cout", "Méthode du coût"], ["role", "Rôle municipal"], ["manuel", "Valeur manuelle"]] })}
+    </div>
+    <h3>Boisé excédentaire</h3>
+    <p class="hint">L'évaluation professionnelle peut ne couvrir qu'une partie du terrain. Le boisé additionnel s'ajoute à la valeur marchande (ne s'applique pas au rôle municipal ni à la valeur manuelle).</p>
+    <div class="grid">
+      ${fld("Acres couverts par l'évaluation", "propriete.acresEvalues", { suf: "ac" })}
+      ${fld("Superficie totale", "propriete.acresTotal", { suf: "ac" })}
+      ${fld("Valeur par acre de boisé", "propriete.valeurAcreBoise", { suf: "$/ac" })}
+      ${fld("Inclure le boisé excédentaire", "propriete.inclureBoise", { type: "check" })}
+    </div>
+    <h3>Ajustements</h3><div class="grid">
+      ${fld("Ajustement âge / état (+ ou −)", "propriete.ajustementAge", { suf: "$", hint: "Attention : l'évaluation tient déjà compte d'une dépréciation. Éviter de la compter deux fois." })}
+      ${fld("Appréciation annuelle prévue", "propriete.appreciation", { suf: "%" })}
+      ${fld("Date prévue de la transaction", "propriete.dateTransaction", { type: "date" })}
+    </div>
+    <div class="outs">
+      ${out("Valeur de base", "prop.base")} ${out("Acres excédentaires", "prop.acresExc", "n")}
+      ${out("Valeur du boisé excédentaire", "prop.boise")} ${out("Valeur marchande retenue", "prop.jvm", "m", 1)}
+    </div></div>
+    <div class="card"><h2>Vente à un tiers (référence de comparaison)</h2><div class="grid">
+      ${fld("Commission de courtage", "propriete.commissionPct", { suf: "%" })}
+      ${fld("Autres frais de vente", "propriete.fraisVenteAutres", { suf: "$" })}
+    </div><div class="outs">${out("Montant net d'une vente à un tiers", "ref.netTiers", "m", 1)}</div></div>
+    <div class="card"><h2>Estimation fiscale – partie non couverte par l'exemption de résidence principale</h2>
+      <p class="hint">L'exemption couvre généralement la maison et ½ hectare (≈ 1,24 acre), sauf si un terrain plus grand est nécessaire à l'usage de la résidence. Entre personnes liées, la vente est réputée faite à la valeur marchande, peu importe le prix d'entente.</p>
+      <div class="grid">
+        ${fld("Valeur marchande de la partie non couverte", "propriete.valeurNonCouverte", { suf: "$" })}
+        ${fld("Coût fiscal (PBR) de cette partie", "propriete.pbrNonCouverte", { suf: "$", hint: "Coût d'acquisition ou valeur à l'héritage" })}
+      </div>
+      <div class="outs">${out("Gain en capital estimé", "prop.gain")} ${out("Montant imposable estimé (50 %)", "prop.gainImposable")}</div>
+      <div class="note">Estimation indicative seulement. À valider avec un fiscaliste.</div>
+    </div>`;
+  },
+
+  hyp() {
+    return `
+    <div class="card"><h2>Hypothèque actuelle</h2><div class="grid">
+      ${fld("Prêteur", "hypotheque.preteur", { type: "text" })}
+      ${fld("Solde actuel", "hypotheque.solde", { suf: "$" })}
+      ${fld("Taux annuel", "hypotheque.taux", { suf: "%" })}
+      ${fld("Paiement", "hypotheque.paiement", { suf: "$" })}
+      ${fld("Fréquence", "hypotheque.frequence", { type: "select", num: 1, options: [[52, "Hebdomadaire"], [26, "Aux 2 semaines"], [24, "Bimensuel"], [12, "Mensuel"]] })}
+      ${fld("Date d'échéance du terme", "hypotheque.echeance", { type: "date" })}
+      ${fld("Pénalité de remboursement anticipé", "hypotheque.penalite", { suf: "$", hint: "Demander le montant exact au prêteur" })}
+    </div>
+    <div class="outs">
+      ${out("Paiements annuels", "hyp.paiementAnnuel")} ${out("Équivalent mensuel", "hyp.paiementMensuelEq")}
+      ${out("Intérêts – 12 prochains mois", "hyp.interetsAn1")} ${out("Amortissement restant", "hyp.anneesRestantes", "ans")}
+      ${out("Solde à l'échéance du terme", "hyp.soldeEcheance")} ${out("Solde à la date de transaction", "hyp.soldeTx", "m", 1)}
+    </div>
+    <p class="formula">Calcul selon la composition semestrielle canadienne. Sans date de transaction (onglet Propriété), on utilise le solde actuel.</p></div>`;
+  },
+
+  agr() {
+    const a = S.agrandissement;
+    return `
+    <div class="card"><h2>Construction</h2><div class="grid">
+      ${fld("Superficie de l'agrandissement", "agrandissement.superficie", { suf: "pi²" })}
+      ${fld("Coût de construction", "agrandissement.coutPi2", { suf: "$/pi²" })}
+      ${fld("Économie d'auto-construction", "agrandissement.autoConstructionPct", { suf: "%", hint: "% du coût de construction économisé" })}
+      ${fld("Imprévus", "agrandissement.imprevusPct", { suf: "%" })}
+      ${fld("Taxes à ajouter (TPS+TVQ)", "agrandissement.taxesPct", { suf: "%", hint: "0 si les montants incluent déjà les taxes; 14,975 sinon" })}
+      ${fld("Subvention / crédit", "agrandissement.subvention", { suf: "$" })}
+      ${fld("Part du coût qui devient de la valeur marchande", "agrandissement.valeurAjouteePct", { suf: "%" })}
+    </div>
+    <h3>Autres postes</h3>
+    <div class="tw"><table><thead><tr><th>Poste</th><th class="n">Montant</th><th></th></tr></thead><tbody>
+      ${a.postes.map((x, i) => `<tr><td>${tdIn(`agrandissement.postes.${i}.nom`, "text")}</td><td style="width:160px">${tdIn(`agrandissement.postes.${i}.montant`)}</td><td style="width:40px"><button class="btn x" data-act="del:agrandissement.postes:${i}" title="Supprimer">×</button></td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="row" style="margin-top:8px"><button class="btn s" data-act="add:agrandissement.postes">+ Ajouter un poste</button></div>
+    <div class="outs">
+      ${out("Construction (superficie × coût)", "agr.constrBase")} ${out("Économie d'auto-construction", "agr.autoEco")}
+      ${out("Autres postes", "agr.postes")} ${out("Imprévus", "agr.imprevus")} ${out("Taxes", "agr.taxes")}
+      ${out("Coût net total", "agr.total", "m", 1)} ${out("Valeur ajoutée estimée", "agr.valeurAjoutee")}
+    </div>
+    <p class="formula">La répartition du coût entre les équipes se fait dans chaque scénario.</p></div>`;
+  },
+
+  chf() {
+    return `
+    <div class="card"><h2>Fournaise extérieure au bois</h2>
+      <p class="hint">Chauffage du garage et de l'agrandissement (et possiblement de la maison existante), alimenté par le nettoyage de la terre. Vérifier le règlement municipal (distances, cheminée) et les exigences de l'assureur (homologation CSA B415.1 / EPA).</p>
+      <div class="grid">${fld("Inclure la fournaise dans l'analyse", "chauffage.actif", { type: "check" })}</div>
+      <h3>Investissement</h3><div class="grid">
+        ${fld("Achat de la fournaise", "chauffage.achat", { suf: "$" })}
+        ${fld("Installation, base, cheminée", "chauffage.installation", { suf: "$" })}
+        ${fld("Conduites souterraines, échangeurs", "chauffage.conduites", { suf: "$" })}
+        ${fld("Autres (électricité, plomberie)", "chauffage.autres", { suf: "$" })}
+      </div>
+      <h3>Coûts annuels</h3><div class="grid">
+        ${fld("Entretien annuel", "chauffage.entretienAnnuel", { suf: "$" })}
+        ${fld("Surprime d'assurance", "chauffage.surprimeAssurance", { suf: "$/an" })}
+        ${fld("Électricité de la pompe", "chauffage.kWhPompe", { suf: "kWh/an" })}
+        ${fld("Tarif d'électricité", "chauffage.tarifKWh", { suf: "$/kWh", hint: "Voir la facture Hydro-Québec" })}
+        ${fld("Bois brûlé", "chauffage.cordesAn", { suf: "cordes/an" })}
+        ${fld("Valeur marchande d'une corde", "chauffage.valeurCorde", { suf: "$" })}
+        ${fld("Bois acheté (plutôt que récolté)", "chauffage.boisAchete", { type: "check" })}
+        ${fld("Temps de travail par corde", "chauffage.heuresParCorde", { suf: "h" })}
+      </div>
+      <h3>Économies</h3><div class="grid">
+        ${fld("Chauffage électrique évité", "chauffage.kWhEvites", { suf: "kWh/an" })}
+        ${fld("Autres coûts de chauffage évités", "chauffage.coutActuelEvite", { suf: "$/an" })}
+      </div>
+      <h3>Répartition</h3><div class="grid">
+        ${fld(`Part de l'investissement payée par ${esc(S.parties.e1)}`, "chauffage.pctInvestE1", { suf: "%" })}
+        ${fld(`Part des coûts / économies annuels pour ${esc(S.parties.e1)}`, "chauffage.pctAnnuelE1", { suf: "%" })}
+      </div>
+      <div class="outs">
+        ${out("Investissement total", "chf.invest", "m", 1)} ${out("Coûts annuels", "chf.annuel")} ${out("Économies annuelles", "chf.economie")}
+        ${out("Gain net annuel", "chf.net")} ${out("Retour sur investissement", "chf.retour", "ans")}
+        ${out("Valeur du bois produit par la terre", "chf.valeurBois")} ${out("Heures de travail par an", "chf.heures", "h")}
+        ${out(`Investissement – ${esc(S.parties.e1)}`, "chf.investE1")} ${out(`Investissement – ${esc(S.parties.e2)}`, "chf.investE2")}
+      </div>
+    </div>`;
+  },
+
+  eq() {
+    const L = S.equipements;
+    return `
+    <div class="card"><h2>Équipements et biens</h2>
+      <p class="hint">Tracteur, VTT, outils, génératrice, etc. Le statut détermine l'effet : un bien donné ou inclus dans la vente compte comme un avantage pour ${E2()}; un bien vendu rapporte de l'argent à ${E1()}; un bien à acheter est partagé selon le %.</p>
+      <div class="tw"><table><thead><tr><th>Bien</th><th class="n">Valeur</th><th>Statut</th><th class="n">% ${esc(S.parties.e1)}</th><th class="n">Entretien/an</th><th>Note</th><th></th></tr></thead><tbody>
+      ${L.map((x, i) => `<tr><td style="min-width:150px">${tdIn(`equipements.${i}.nom`, "text")}</td><td style="width:120px">${tdIn(`equipements.${i}.valeur`)}</td><td style="min-width:170px">${tdSel(`equipements.${i}.statut`, STATUTS_EQ)}</td><td style="width:85px">${tdIn(`equipements.${i}.pctE1`)}</td><td style="width:110px">${tdIn(`equipements.${i}.entretienAnnuel`)}</td><td style="min-width:140px">${tdIn(`equipements.${i}.note`, "text")}</td><td><button class="btn x" data-act="del:equipements:${i}">×</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn s" data-act="add:equipements">+ Ajouter un bien</button></div>
+      <p class="formula">Le « % ${esc(S.parties.e1)} » sert pour la copropriété (part conservée), les achats (part payée) et l'entretien partagé.</p>
+      <div class="outs">
+        ${out("Valeur des biens existants", "eq.valeurTotale")} ${out(`Avantage pour ${esc(S.parties.e2)} (donnés/inclus)`, "eq.avantage")}
+        ${out(`Ventes à ${esc(S.parties.e2)}`, "eq.venteCash")} ${out(`Achats – ${esc(S.parties.e1)}`, "eq.achatsE1")} ${out(`Achats – ${esc(S.parties.e2)}`, "eq.achatsE2")}
+        ${out(`Entretien annuel – ${esc(S.parties.e1)}`, "eq.entretienE1")} ${out(`Entretien annuel – ${esc(S.parties.e2)}`, "eq.entretienE2")}
+      </div>
+    </div>`;
+  },
+
+  chg() {
+    const L = S.charges;
+    return `
+    <div class="card"><h2>Clés de répartition</h2><div class="grid">
+      ${fld(`Superficie ${esc(S.parties.e1)}`, "repartition.superficieE1", { suf: "pi²" })}
+      ${fld(`Superficie ${esc(S.parties.e2)}`, "repartition.superficieE2", { suf: "pi²" })}
+      ${fld(`Occupants ${esc(S.parties.e1)}`, "repartition.occupantsE1")}
+      ${fld(`Occupants ${esc(S.parties.e2)}`, "repartition.occupantsE2")}
+    </div><div class="outs">${out(`Part de superficie – ${esc(S.parties.e1)}`, "ch.pctSupE1", "pct")}</div></div>
+    <div class="card"><h2>Charges annuelles</h2>
+      <p class="hint">Taxes, assurances, électricité, génératrice, déneigement, entretien, réserve pour gros travaux…</p>
+      <div class="tw"><table><thead><tr><th>Charge</th><th class="n">Montant / an</th><th>Clé</th><th class="n">% ${esc(S.parties.e1)}</th><th class="n">${esc(S.parties.e1)}</th><th class="n">${esc(S.parties.e2)}</th><th></th></tr></thead><tbody>
+      ${L.map((x, i) => `<tr><td style="min-width:160px">${tdIn(`charges.${i}.nom`, "text")}</td><td style="width:120px">${tdIn(`charges.${i}.montantAnnuel`)}</td><td style="min-width:140px">${tdSel(`charges.${i}.cle`, CLES)}</td><td style="width:80px">${tdIn(`charges.${i}.pctE1`, "number", x.cle === "pct" ? "" : "disabled")}</td><td class="n" data-o="chargesLignes.${i}.e1" data-f="m">—</td><td class="n" data-o="chargesLignes.${i}.e2" data-f="m">—</td><td><button class="btn x" data-act="del:charges:${i}">×</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn s" data-act="add:charges">+ Ajouter une charge</button></div>
+      <div class="outs">
+        ${out("Total des charges", "ch.total")} ${out(`Charges – ${esc(S.parties.e1)}`, "ch.e1")} ${out(`Charges – ${esc(S.parties.e2)}`, "ch.e2")}
+        ${out(`Total annuel ${esc(S.parties.e1)} (avec entretien et chauffage)`, "ch.totE1")} ${out(`Total annuel ${esc(S.parties.e2)} (avec entretien et chauffage)`, "ch.totE2")}
+        ${out(`Mensuel ${esc(S.parties.e1)}`, "ch.moisE1", "m", 1)} ${out(`Mensuel ${esc(S.parties.e2)}`, "ch.moisE2", "m", 1)}
+      </div>
+      <p class="formula">Les totaux incluent l'entretien des équipements et le coût net (ou l'économie) de la fournaise extérieure.</p>
+    </div>`;
+  },
+
+  sc() {
+    return S.scenarios.map((s, i) => `
+    <div class="card sc"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(s.nom)}</h2>
+      <div class="row"><button class="btn s" data-act="dup:${i}">Dupliquer</button>${S.scenarios.length > 1 ? `<button class="btn s" data-act="del:scenarios:${i}">Supprimer</button>` : ""}</div></div>
+      <h3>Transaction</h3><div class="grid">
+        ${fld("Nom du scénario", `scenarios.${i}.nom`, { type: "text" })}
+        ${fld("Prix d'entente (maison + terre)", `scenarios.${i}.prixVente`, { suf: "$", hint: "En indivision : prix de la part achetée seulement. Vide = scénario non calculé." })}
+        ${fld(`Frais de notaire, etc. (${esc(S.parties.e2)})`, `scenarios.${i}.fraisTransaction`, { suf: "$" })}
+        ${fld("Droits de mutation", `scenarios.${i}.droitsMutation`, { suf: "$", hint: "Vérifier l'exemption possible entre parent et enfant" })}
+        ${fld(`Mise de fonds ${esc(S.parties.e2)}`, `scenarios.${i}.misefondsE2`, { suf: "$" })}
+        ${fld(`Taux hypothécaire ${esc(S.parties.e2)}`, `scenarios.${i}.tauxHypE2`, { suf: "%" })}
+        ${fld("Amortissement", `scenarios.${i}.amortE2`, { suf: "ans" })}
+      </div>
+      <h3>Agrandissement et propriété</h3><div class="grid">
+        ${fld(`Part de l'agrandissement payée par ${esc(S.parties.e1)}`, `scenarios.${i}.partAgrandE1`, { suf: "%" })}
+        ${fld(`Part de propriété de ${esc(S.parties.e1)} après la transaction`, `scenarios.${i}.proprieteE1Pct`, { suf: "%", hint: "0 % = vente complète; > 0 % = indivision" })}
+      </div>
+      <h3>Occupation par ${E1()}</h3><div class="grid">
+        ${fld("Valeur locative annuelle du logement", `scenarios.${i}.valeurLocativeE1`, { suf: "$/an", hint: "Loyer de marché d'un logement comparable" })}
+        ${fld("Années d'occupation prévues", `scenarios.${i}.anneesOccupationE1`, { suf: "ans" })}
+        ${fld(`Contribution mensuelle versée à ${esc(S.parties.e2)}`, `scenarios.${i}.contributionMensuelleE1`, { suf: "$/mois" })}
+      </div>
+      ${fld("Notes", `scenarios.${i}.notes`, { type: "text" })}
+      <div class="outs">
+        ${out("Don implicite (écart avec la valeur marchande)", `sc.${i}.don`)} ${out(`Produit net – ${esc(S.parties.e1)}`, `sc.${i}.produitNet`)}
+        ${out(`Liquidité restante – ${esc(S.parties.e1)}`, `sc.${i}.liquiditeE1`, "m", 1)} ${out(`Agrandissement – ${esc(S.parties.e1)}`, `sc.${i}.agrE1`)}
+        ${out(`Agrandissement – ${esc(S.parties.e2)}`, `sc.${i}.agrE2`)} ${out(`Besoin total – ${esc(S.parties.e2)}`, `sc.${i}.besoinE2`)}
+        ${out(`Prêt – ${esc(S.parties.e2)}`, `sc.${i}.pretE2`)} ${out("Paiement mensuel", `sc.${i}.paiementE2`, "m", 1)}
+        ${out("Valeur actualisée du droit d'habitation", `sc.${i}.valeurDroit`)} ${out("Contributions versées (valeur actualisée)", `sc.${i}.loyersPV`)}
+        ${out(`Apport de ${esc(S.parties.e1)} dans le bien de ${esc(S.parties.e2)}`, `sc.${i}.apportE1DansBienE2`)}
+        ${out(`Avantage net – ${esc(S.parties.e2)}`, `sc.${i}.avantage`, "m", 1)} ${out("Compensation totale aux autres enfants", `sc.${i}.compensationTotale`)}
+      </div>
+    </div>`).join("") + `<div class="row"><button class="btn" data-act="newsc">+ Nouveau scénario</button></div>
+    <div class="card" style="margin-top:16px"><div class="grid">${fld("Taux d'actualisation (droit d'habitation)", "projection.actualisation", { suf: "%" })}</div></div>`;
+  },
+
+  proj() {
+    if (projSc >= S.scenarios.length) projSc = 0;
+    return `
+    <div class="card"><h2>Projection dans le temps</h2>
+      <div class="grid">
+        <label class="f"><span>Scénario</span><select id="projSel">${S.scenarios.map((s, i) => `<option value="${i}"${i === projSc ? " selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></label>
+        ${fld("Horizon", "projection.horizon", { suf: "ans" })}
+        ${fld("Appréciation annuelle", "propriete.appreciation", { suf: "%" })}
+      </div>
+      <div class="tw" style="margin-top:12px"><table><thead><tr><th>Année</th><th class="n">Valeur de la propriété</th><th class="n">Avoir ${esc(S.parties.e1)}</th><th class="n">Solde du prêt ${esc(S.parties.e2)}</th><th class="n">Avoir ${esc(S.parties.e2)}</th></tr></thead>
+      <tbody id="projBody"></tbody></table></div>
+      <p class="formula">Valeur = (valeur marchande + valeur ajoutée de l'agrandissement) × appréciation. En cas de départ, de décès ou de revente, l'« avoir ${esc(S.parties.e1)} » correspond au montant de rachat de sa part (indivision). Avec une vente complète, il est nul : prévoir alors les modalités de fin du droit d'habitation.</p>
+    </div>`;
+  },
+
+  notes() {
+    return `
+    <div class="card"><h2>Questions à valider</h2>
+      <h3>Notaire</h3><ul class="chk">
+        <li>Vente complète avec droit d'habitation viager, ou indivision avec convention?</li>
+        <li>Clauses de rachat (décès, séparation, départ, revente) et droit de premier refus à la famille.</li>
+        <li>Exemption des droits de mutation entre parent et enfant.</li>
+        <li>Testament : compensation et équité envers les autres enfants.</li>
+        <li>Séparation cadastrale ou non de la terre à bois.</li></ul>
+      <h3>Fiscaliste</h3><ul class="chk">
+        <li>Vente sous la valeur marchande entre personnes liées : effet sur le vendeur et sur l'acheteur.</li>
+        <li>Portion du terrain couverte par l'exemption pour résidence principale.</li>
+        <li>Statut du logement bi-génération (un seul logement ou deux) et effet sur l'exemption.</li>
+        <li>Crédits disponibles (maintien à domicile, accessibilité, remboursement de TPS/TVQ).</li></ul>
+      <h3>Municipalité</h3><ul class="chk">
+        <li>Normes du logement bi-génération (communication intérieure, entrée, adresse unique).</li>
+        <li>Fournaise extérieure : distances, hauteur de cheminée, permis.</li>
+        <li>Installation septique : capacité selon le nombre total de chambres.</li>
+        <li>Taxes : effet du 2e logement (ordures, boues) et de la nouvelle valeur.</li></ul>
+      <h3>Assureur et prêteur</h3><ul class="chk">
+        <li>Fournaise extérieure et génératrice : exigences et surprime.</li>
+        <li>Pénalité de remboursement anticipé et possibilité de transférer le prêt.</li>
+        <li>Préapprobation de l'équipe 2 selon le scénario retenu.</li></ul>
+    </div>
+    <div class="card"><h2>Notes libres</h2>${fld("", "notes", { type: "textarea" })}</div>`;
+  },
+
+  data() {
+    return `
+    <div class="card"><h2>Fichier de données</h2>
+      <p class="hint">Les données ne sont jamais envoyées sur Internet. Elles restent dans le fichier JSON que vous enregistrez (par exemple dans Dropbox) et rouvrez sur n'importe quel appareil.</p>
+      <div class="grid">
+        <label class="f"><span>Nom du fichier</span><input type="text" id="fname" value="${esc(fichierNom)}"></label>
+        <label class="f"><span>Mot de passe (chiffrement AES-256)</span><input type="password" id="pw" autocomplete="new-password" placeholder="Laisser vide = non chiffré"><small>Le même mot de passe sert à rouvrir le fichier. S'il est perdu, les données sont irrécupérables.</small></label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" data-act="export">Enregistrer le fichier</button>
+        <button class="btn s" data-act="share">Partager (cellulaire → Dropbox)</button>
+        <button class="btn s" data-act="import">Ouvrir un fichier…</button>
+        <button class="btn s" data-act="print">Imprimer / PDF</button>
+        <button class="btn s" data-act="reset">Nouveau projet vide</button>
+      </div>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+      <p class="formula">Dernière modification enregistrée dans le fichier : ${esc(S.meta.derniereMaj || "—")}</p>
+    </div>
+    <div class="card"><h2>Confidentialité</h2><ul class="chk">
+      <li>Cette page ne contient aucune donnée : elle peut être publiée sur GitHub Pages sans risque.</li>
+      <li>Ne jamais déposer le fichier JSON dans le dépôt GitHub (le .gitignore fourni l'exclut).</li>
+      <li>Un fichier chiffré est illisible sans le mot de passe, même s'il était partagé par erreur.</li></ul></div>`;
+  }
+};
+
+/* ---------------- rendu ---------------- */
+function renderNav() {
+  $("#nav").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+}
+function render() {
+  renderNav();
+  $("#main").innerHTML = VIEWS[tab]();
+  $("#titre").textContent = S.meta.titre || "Analyse bi-génération";
+  refresh();
+}
+function refresh() {
+  const R = compute();
+  document.querySelectorAll("[data-o]").forEach(el => {
+    const v = get(R, el.dataset.o);
+    el.textContent = fmt(v, el.dataset.f);
+    el.classList.toggle("neg", typeof v === "number" && v < 0);
+  });
+  const pb = $("#projBody");
+  if (pb && R.sc[projSc]) pb.innerHTML = R.sc[projSc].proj.map(r => `<tr><td>${r.t}</td><td class="n">${fmt(r.val, "m")}</td><td class="n">${fmt(r.avoirE1, "m")}</td><td class="n">${fmt(r.solE2, "m")}</td><td class="n">${fmt(r.avoirE2, "m")}</td></tr>`).join("");
+  $("#statut").textContent = (dirty ? "● Modifications non enregistrées – " : "") + fichierNom + ".json";
+}
+
+/* ---------------- événements ---------------- */
+document.addEventListener("input", onEdit);
+document.addEventListener("change", onEdit);
+function onEdit(e) {
+  const el = e.target;
+  if (el.id === "projSel") { projSc = +el.value; refresh(); return; }
+  if (el.id === "fname") { fichierNom = el.value.trim() || "bigen-donnees"; refresh(); return; }
+  if (!el.dataset.k) return;
+  let v;
+  if (el.type === "checkbox") v = el.checked;
+  else if (el.type === "number") v = el.value === "" ? null : Number(el.value);
+  else if (el.dataset.num) v = Number(el.value);
+  else v = el.value;
+  set(S, el.dataset.k, v);
+  dirty = true;
+  // re-rendu structurel si nécessaire
+  if (e.type === "change" && (/\.cle$/.test(el.dataset.k) || /^parties\./.test(el.dataset.k) || /\.nom$/.test(el.dataset.k) && /^scenarios/.test(el.dataset.k))) { render(); return; }
+  if (el.dataset.k === "meta.titre") $("#titre").textContent = v;
+  refresh();
+}
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-tab],[data-act]");
+  if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; render(); window.scrollTo(0, 0); return; }
+  const [act, a1, a2] = t.dataset.act.split(":");
+  switch (act) {
+    case "add": {
+      const arr = get(S, a1);
+      if (a1 === "equipements") arr.push({ nom: "", valeur: null, statut: "conserve", pctE1: 100, entretienAnnuel: null, note: "" });
+      else if (a1 === "charges") arr.push({ nom: "", montantAnnuel: null, cle: "superficie", pctE1: 50 });
+      else arr.push({ nom: "", montant: null });
+      dirty = true; render(); break;
+    }
+    case "del": get(S, a1).splice(+a2, 1); dirty = true; render(); break;
+    case "dup": { const c = JSON.parse(JSON.stringify(S.scenarios[+a1])); c.nom += " (copie)"; S.scenarios.splice(+a1 + 1, 0, c); dirty = true; render(); break; }
+    case "newsc": S.scenarios.push(nouveauScenario("Scénario " + String.fromCharCode(65 + S.scenarios.length))); dirty = true; render(); break;
+    case "export": await exporter(false); break;
+    case "share": await exporter(true); break;
+    case "import": $("#file").click(); break;
+    case "print": window.print(); break;
+    case "reset":
+      if (!dirty || confirm("Effacer les données affichées (non enregistrées) ?")) { S = DEFAULT(); fichierNom = "bigen-donnees"; dirty = false; render(); }
+      break;
+  }
+});
+
+document.addEventListener("change", async e => {
+  if (e.target.id !== "file" || !e.target.files[0]) return;
+  const f = e.target.files[0];
+  try {
+    let obj = JSON.parse(await f.text());
+    if (obj.format === "bigen-chiffre-v1") {
+      const pw = ($("#pw") || {}).value || "";
+      if (!pw) { toast("Fichier chiffré : entrez le mot de passe puis rouvrez-le."); e.target.value = ""; return; }
+      obj = await dechiffrer(obj, pw);
+    }
+    if (obj.format !== "bigen-v1") throw new Error("Format non reconnu");
+    S = merge(DEFAULT(), obj);
+    fichierNom = f.name.replace(/\.json$/i, "");
+    dirty = false; tab = "dash"; render(); toast("Fichier chargé");
+  } catch (err) { toast(err.name === "OperationError" ? "Mot de passe incorrect" : "Impossible de lire ce fichier : " + err.message); }
+  e.target.value = "";
+});
+
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------------- fichier / chiffrement ---------------- */
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function cle(pw, salt) {
+  const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" }, km, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function chiffrer(obj, pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await cle(pw, salt), new TextEncoder().encode(JSON.stringify(obj)));
+  return { format: "bigen-chiffre-v1", kdf: "PBKDF2-SHA256-250000", salt: b64(salt), iv: b64(iv), data: b64(data) };
+}
+async function dechiffrer(o, pw) {
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(o.iv) }, await cle(pw, unb64(o.salt)), unb64(o.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function exporter(partager) {
+  S.meta.derniereMaj = new Date().toLocaleString("fr-CA");
+  const pw = ($("#pw") || {}).value || "";
+  const obj = pw ? await chiffrer(S, pw) : S;
+  const nom = (fichierNom || "bigen-donnees") + ".json";
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+  if (partager && navigator.canShare) {
+    const file = new File([blob], nom, { type: "application/json" });
+    if (navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: nom }); dirty = false; refresh(); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nom; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  dirty = false; refresh(); toast(pw ? "Fichier chiffré enregistré" : "Fichier enregistré (non chiffré)");
+}
+
+render();
+</script>
+</body>
+</html>
