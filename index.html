@@ -54,6 +54,11 @@ td input,td select{padding:5px 7px}
 ul.chk{padding-left:18px;margin:6px 0}ul.chk li{margin:3px 0}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:20}
 .toast.on{opacity:1}
+.chart{width:100%;height:auto;display:block;margin-top:8px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+details summary{cursor:pointer;color:var(--acc);font-size:14px;margin:8px 0}
+#tip{position:fixed;pointer-events:none;background:#1f2a2e;color:#fff;font-size:12.5px;line-height:1.4;padding:7px 10px;border-radius:7px;opacity:0;transition:opacity .12s;z-index:30;max-width:300px}
 @media print{nav,header .row,.btn{display:none}body{background:#fff}.card{break-inside:avoid}}
 </style>
 </head>
@@ -65,6 +70,7 @@ ul.chk{padding-left:18px;margin:6px 0}ul.chk li{margin:3px 0}
 <nav id="nav"></nav>
 <main id="main"></main>
 <div class="toast" id="toast"></div>
+<div id="tip"></div>
 
 <script>
 "use strict";
@@ -109,6 +115,16 @@ const DEFAULT = () => ({
   charges: [],
   projection: { actualisation: 3, horizon: 20 },
   scenarios: [nouveauScenario("A – Vente à la valeur marchande")],
+  hq: {
+    releves: [], evenements: [],
+    analyse: {
+      affichageDepuis: 2012, refDebut: "2021-01-01", refFin: "2024-08-14", spaDate: "2024-08-15", spaMethode: "mesure", spaKWhJourType: null,
+      piscineDate: "2025-07-01", piscineMethode: "type",
+      thermoDebut: "05-15", thermoFin: "08-31", thermoKWhSaison: null,
+      filtreDebut: "05-15", filtreFin: "10-17", filtreKW: null, filtreHeures: null,
+      prixKWh: null, agrandKWhPi2: null
+    }
+  },
   notes: ""
 });
 
@@ -159,6 +175,10 @@ function fmt(v, f) {
     case "ans": return nf1.format(v) + " ans";
     case "h": return nf1.format(v) + " h";
     case "n": return nf1.format(v);
+    case "m3": return new Intl.NumberFormat("fr-CA", { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(v) + " $";
+    case "kwh": return nf0.format(v) + " kWh";
+    case "kwhj": return nf1.format(v) + " kWh/j";
+    case "t": return String(v);
     default: return String(v);
   }
 }
@@ -288,8 +308,208 @@ function compute() {
       ecartVsTiers: produitNet - R.ref.netTiers, proj
     };
   });
+  R.hq = computeHQ();
   return R;
 }
+
+/* ---------------- électricité (Hydro-Québec) ---------------- */
+const D0 = s => { const [y, m, d] = String(s).split(/[-\/]/).map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const dISO = x => new Date(x * 864e5).toISOString().slice(0, 10);
+const MOIS = ["jan", "fév", "mar", "avr", "mai", "juin", "juil", "août", "sep", "oct", "nov", "déc"];
+const DIM = [31, 28.25, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const mOf = d => new Date(d * 864e5).getUTCMonth();
+const yOf = d => new Date(d * 864e5).getUTCFullYear();
+const validDate = s => /^\d{4}[-\/]\d{2}[-\/]\d{2}$/.test(String(s || ""));
+
+function computeHQ() {
+  const H = S.hq, A = H.analyse;
+  const rel = H.releves.map(r => {
+    const ok = validDate(r.debut) && validDate(r.fin), j = ok ? D0(r.fin) - D0(r.debut) + 1 : 0;
+    return { j, kj: j > 0 ? n(r.kWh) / j : null, pk: n(r.kWh) > 0 ? n(r.montant) / n(r.kWh) : null, dj: j > 0 ? n(r.montant) / j : null, a: ok ? D0(r.debut) : null };
+  });
+  const day = new Map();
+  H.releves.forEach((r, i) => { const x = rel[i]; if (!(x.j > 0) || r.exclure) return; for (let d = x.a; d < x.a + x.j; d++) day.set(d, [x.kj, n(r.montant) / x.j]); });
+  // années civiles
+  const ys = {};
+  for (const [d, v] of day) { const y = yOf(d); const o = ys[y] || (ys[y] = { y, days: 0, kWh: 0, m: 0 }); o.days++; o.kWh += v[0]; o.m += v[1]; }
+  const annees = Object.values(ys).sort((a, b) => a.y - b.y).map(o => {
+    const ny = (o.y % 4 === 0) ? 366 : 365;
+    return { ...o, cov: o.days / ny * 100, kj: o.kWh / o.days, annual: o.kWh / o.days * ny, annualM: o.m / o.days * ny, pk: o.m / o.kWh };
+  });
+  const completes = annees.filter(a => a.cov >= 95);
+  const dern5 = completes.slice(-5);
+  const moy5 = dern5.length ? dern5.reduce((s, a) => s + a.annual, 0) / dern5.length : null;
+  // profil mensuel de référence
+  const profil = (a, b) => { const s = Array(12).fill(0), c = Array(12).fill(0); for (let d = a; d < b; d++) { const v = day.get(d); if (!v) continue; const m = mOf(d); s[m] += v[0]; c[m]++; } return s.map((x, m) => c[m] ? x / c[m] : null); };
+  const refOk = validDate(A.refDebut) && validDate(A.refFin);
+  const ref = refOk ? profil(D0(A.refDebut), D0(A.refFin) + 1) : Array(12).fill(null);
+  const vals = ref.filter(v => v != null), refMoy = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  const refF = ref.map(v => v ?? refMoy);
+  const refAn = refF.reduce((s, v, m) => s + v * DIM[m], 0);
+  const avgOver = (a, b, f) => { let s = 0; for (let d = a; d < b; d++) s += f(d); return s / (b - a); };
+  // spa mesuré
+  const spaD = validDate(A.spaDate) ? D0(A.spaDate) : null, pisD = validDate(A.piscineDate) ? D0(A.piscineDate) : null;
+  const spaRows = []; let exS = 0, dS = 0;
+  if (spaD != null) H.releves.forEach((r, i) => {
+    const x = rel[i]; if (!(x.j > 0) || r.exclure || r.estime) return;
+    const a = x.a, b = a + x.j; if (a < spaD) return; if (pisD != null && b > pisD) return;
+    const e = avgOver(a, b, d => refF[mOf(d)]), ex = x.kj - e;
+    spaRows.push({ debut: r.debut, fin: r.fin, kj: x.kj, ref: e, ex }); exS += ex * x.j; dS += x.j;
+  });
+  const spaMes = dS ? exS / dS : null;
+  const spaKJ = (A.spaMethode === "mesure" && spaMes != null) ? spaMes : n(A.spaKWhJourType);
+  // piscine : thermopompe + filtreur, fenêtres en MM-JJ
+  const md = v => { const m = String(v || "").match(/^(\d{1,2})-(\d{1,2})$/); return m ? (+m[1]) * 100 + (+m[2]) : null; };
+  const mdOf = d => { const t = new Date(d * 864e5); return (t.getUTCMonth() + 1) * 100 + t.getUTCDate(); };
+  const inWin = (d, a, b) => { const x = mdOf(d); return a != null && b != null && x >= a && x <= b; };
+  const tA = md(A.thermoDebut), tB = md(A.thermoFin), fA = md(A.filtreDebut), fB = md(A.filtreFin);
+  const pA = Math.min(tA ?? 9999, fA ?? 9999), pB = Math.max(tB ?? 0, fB ?? 0);
+  const inPoolDay = d => inWin(d, tA, tB) || inWin(d, fA, fB);
+  const Y0 = D0("2025-01-01"); // année type (365 jours)
+  let thermoDays = 0, filtreDays = 0, poolDays = 0;
+  for (let d = Y0; d < Y0 + 365; d++) { if (inWin(d, tA, tB)) thermoDays++; if (inWin(d, fA, fB)) filtreDays++; if (inPoolDay(d)) poolDays++; }
+  const pisRows = []; let exP = 0, dP = 0;
+  if (pisD != null) H.releves.forEach((r, i) => {
+    const x = rel[i]; if (!(x.j > 0) || r.exclure || r.estime) return;
+    const a = x.a, b = a + x.j; if (b <= pisD) return;
+    let attendu = 0, p = 0;
+    for (let d = a; d < b; d++) { attendu += refF[mOf(d)] + spaKJ; if (d >= pisD && inPoolDay(d)) p++; }
+    if (!p) return;
+    const ex = n(r.kWh) - attendu;
+    pisRows.push({ debut: r.debut, fin: r.fin, kj: x.kj, ref: attendu / x.j, joursPiscine: p, exJ: ex / p });
+    exP += ex; dP += p;
+  });
+  const pisMesJ = dP >= 90 ? exP / dP : null;
+  const pisSaisonMes = pisMesJ == null ? null : pisMesJ * poolDays;
+  const thermoSaison = n(A.thermoKWhSaison), filtreKJ = n(A.filtreKW) * n(A.filtreHeures), filtreSaison = filtreKJ * filtreDays;
+  const thermoKJ = thermoDays ? thermoSaison / thermoDays : 0;
+  const mesure = A.piscineMethode === "mesure" && pisSaisonMes != null;
+  const pisSaison = mesure ? pisSaisonMes : thermoSaison + filtreSaison;
+  const pisJour = d => mesure ? (inPoolDay(d) ? pisMesJ : 0) : (inWin(d, tA, tB) ? thermoKJ : 0) + (inWin(d, fA, fB) ? filtreKJ : 0);
+  // estimation réaliste (année type, jour par jour)
+  const sm = Array(12).fill(0), cm = Array(12).fill(0); let estAn = 0;
+  for (let d = Y0; d < Y0 + 365; d++) { const m = mOf(d), v = refF[m] + spaKJ + pisJour(d); sm[m] += v; cm[m]++; estAn += v; }
+  const est = sm.map((v, m) => v / cm[m]);
+  const poolBand = [pA, pB];
+  const spaAn = spaKJ * 365.25;
+  // prix récent
+  const recents = H.releves.map((r, i) => ({ r, x: rel[i] })).filter(o => o.x.j > 0 && !o.r.estime && n(o.r.kWh) > 0).sort((a, b) => a.x.a - b.x.a).slice(-3);
+  const prixAuto = recents.length ? recents.reduce((s, o) => s + n(o.r.montant), 0) / recents.reduce((s, o) => s + n(o.r.kWh), 0) : null;
+  const prix = A.prixKWh != null && A.prixKWh !== "" ? n(A.prixKWh) : (prixAuto || 0);
+  const agrK = n(S.agrandissement.superficie) * n(A.agrandKWhPi2);
+  // 12 derniers mois mesurés
+  let last = null; for (const d of day.keys()) if (last == null || d > last) last = d;
+  let k12 = 0, m12 = 0, c12 = 0;
+  if (last != null) for (let d = last - 364; d <= last; d++) { const v = day.get(d); if (v) { k12 += v[0]; m12 += v[1]; c12++; } }
+  let first = null; for (const d of day.keys()) if (first == null || d < first) first = d;
+  return {
+    rel, annees, moy5, nbAnnees5: dern5.length, ref, refF, refAn, refKJ: refAn / 365.25,
+    spaRows, spaMes, spaKJ, spaAn, spaMesAn: spaMes == null ? null : spaMes * 365.25, spaCout: spaAn * prix,
+    pisRows, pisMesJ, pisSaisonMes, pisSaison, pisCout: pisSaison * prix, poolDays, thermoDays, filtreDays, thermoSaison, filtreSaison, filtreKJ,
+    thermoCout: thermoSaison * prix, filtreCout: filtreSaison * prix, poolBand,
+    est, estAn, estCout: estAn * prix, estMois: estAn * prix / 12,
+    agrK, totalAvecAgr: estAn + agrK, totalAvecAgrCout: (estAn + agrK) * prix,
+    prixAuto, prix, k12, m12, cov12: c12 / 365 * 100, pk12: k12 ? m12 / k12 : null,
+    nbReleves: H.releves.length, periode: first == null ? "—" : `${dISO(first)} → ${dISO(last)}`, lastDate: last == null ? null : dISO(last),
+  };
+}
+
+/* graphiques SVG */
+const C1 = "#1f7a52", C2 = "#c07a2c", GRID = "#e6e2d8", INK2 = "#66737a";
+function ticks(max) { if (!(max > 0)) return [0, 1]; const raw = max / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); const st = [1, 2, 2.5, 5, 10].map(k => k * p).find(s => s >= raw); const out = []; for (let v = 0; v <= max + 1e-9; v += st) out.push(v); if (out[out.length - 1] < max) out.push(out[out.length - 1] + st); return out; }
+const nf0 = new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 0 });
+function axisY(t, y, L, R, unit) { return t.map(v => `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="${GRID}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${INK2}">${nf0.format(v)}</text>`).join("") + (unit ? `<text x="${L - 40}" y="${y(t[t.length - 1]) - 10}" font-size="11" fill="${INK2}">${unit}</text>` : ""); }
+
+function chartTimeline(R) {
+  const H = S.hq, from = H.analyse.affichageDepuis ? D0(H.analyse.affichageDepuis + "-01-01") : -Infinity;
+  const pts = H.releves.map((r, i) => ({ r, x: R.hq.rel[i] })).filter(o => o.x.j > 0 && o.x.a >= from).sort((a, b) => a.x.a - b.x.a);
+  if (!pts.length) return `<p class="hint">Aucun relevé à afficher.</p>`;
+  const W = 900, Hh = 320, L = 46, Rr = W - 12, T = 54, B = Hh - 26;
+  const x0 = pts[0].x.a, x1 = pts[pts.length - 1].x.a + pts[pts.length - 1].x.j;
+  const ymax = Math.max(...pts.filter(o => !o.r.exclure).map(o => o.x.kj)) * 1.05, tk = ticks(ymax), top = tk[tk.length - 1];
+  const X = d => L + (d - x0) / (x1 - x0) * (Rr - L), Y = v => B - v / top * (B - T);
+  let s = axisY(tk, Y, L, Rr, "kWh / jour");
+  for (let y = yOf(x0) + 1; y <= yOf(x1); y++) { const d = D0(`${y}-01-01`); if ((y % (x1 - x0 > 4000 ? 2 : 1)) === 0) s += `<text x="${X(d)}" y="${B + 16}" font-size="11" fill="${INK2}" text-anchor="middle">${y}</text>`; s += `<line x1="${X(d)}" x2="${X(d)}" y1="${B}" y2="${B + 4}" stroke="${INK2}"/>`; }
+  // événements
+  H.evenements.filter(e => validDate(e.date) && D0(e.date) >= x0 && D0(e.date) <= x1).forEach((e, k) => {
+    const xx = X(D0(e.date)), ty = 12 + (k % 3) * 13, right = xx > L + (Rr - L) * .7;
+    s += `<line x1="${xx}" x2="${xx}" y1="${ty + 3}" y2="${B}" stroke="${INK2}" stroke-dasharray="3 3"/><text x="${right ? xx - 3 : xx + 3}" y="${ty}" font-size="10.5" fill="${INK2}" text-anchor="${right ? "end" : "start"}">${esc(e.nom)}</text>`;
+  });
+  // segments (rupture si trou > 90 j)
+  let path = "", prevEnd = null;
+  pts.filter(o => !o.r.exclure).forEach(o => { const xa = X(o.x.a), xb = X(o.x.a + o.x.j), yy = Y(o.x.kj); path += (prevEnd != null && o.x.a - prevEnd < 90 ? `L${xa},${yy}` : `M${xa},${yy}`) + `L${xb},${yy}`; prevEnd = o.x.a + o.x.j; });
+  s += `<path d="${path}" fill="none" stroke="${C1}" stroke-width="2" stroke-linejoin="round"/>`;
+  pts.forEach(o => {
+    const cx = X(o.x.a + o.x.j / 2), cy = Y(Math.min(o.x.kj, top));
+    const tip = `${o.r.debut} → ${o.r.fin}<br><b>${nf1.format(o.x.kj)} kWh/j</b> · ${nf0.format(o.r.kWh)} kWh · ${nfM2.format(n(o.r.montant))}${o.r.estime ? "<br>Relevé estimé" : ""}${o.r.exclure ? "<br>Exclu de l'analyse" : ""}${o.r.note ? "<br>" + esc(o.r.note) : ""}`;
+    s += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${o.r.estime || o.r.exclure ? "#fff" : C1}" stroke="${o.r.exclure ? "#a33b2b" : C1}" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="11" fill="transparent" data-tip="${esc(tip)}"/>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${Hh}" class="chart" role="img" aria-label="Consommation quotidienne moyenne par relevé">${s}</svg>`;
+}
+
+function chartAnnees(R) {
+  const from = S.hq.analyse.affichageDepuis ? n(S.hq.analyse.affichageDepuis) : 0;
+  const A = R.hq.annees.filter(a => a.y >= from && a.cov >= 50);
+  if (!A.length) return `<p class="hint">Aucune année à afficher.</p>`;
+  const W = 900, Hh = 260, L = 52, Rr = W - 10, T = 22, B = Hh - 26;
+  const tk = ticks(Math.max(...A.map(a => a.annual)) * 1.05), top = tk[tk.length - 1];
+  const bw = (Rr - L) / A.length, Y = v => B - v / top * (B - T);
+  let s = axisY(tk, Y, L, Rr, "kWh / an");
+  A.forEach((a, i) => {
+    const x = L + i * bw + 2, w = Math.max(2, bw - 4), y = Y(a.annual), h = B - y, r = Math.min(4, w / 2);
+    const part = a.cov < 95;
+    const tip = `<b>${a.y}</b><br>${nf0.format(a.annual)} kWh/an${part ? " (annualisé, couverture " + nf0.format(a.cov) + " %)" : ""}<br>${nfM.format(a.annualM)} · ${nfM2.format(a.pk)}/kWh · ${nf1.format(a.kj)} kWh/j`;
+    s += `<path d="M${x},${B}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${B}Z" fill="${C1}" fill-opacity="${part ? .4 : 1}"/>`;
+    s += `<rect x="${x - 2}" y="${T}" width="${bw}" height="${B - T}" fill="transparent" data-tip="${esc(tip)}"/>`;
+    if (A.length <= 16 || i % 2 === 0) s += `<text x="${x + w / 2}" y="${B + 16}" font-size="11" fill="${INK2}" text-anchor="middle">${a.y}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${Hh}" class="chart" role="img" aria-label="Consommation annuelle">${s}</svg>`;
+}
+
+function chartProfil(R) {
+  const h = R.hq, W = 900, Hh = 260, L = 46, Rr = W - 120, T = 26, B = Hh - 26;
+  const tk = ticks(Math.max(...h.est, ...h.refF) * 1.05), top = tk[tk.length - 1];
+  const X = m => L + (m + .5) / 12 * (Rr - L), Y = v => B - v / top * (B - T);
+  let s = "";
+  const doy = v => { const mm = Math.floor(v / 100), dd = v % 100; return D0(`2025-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`) - D0("2025-01-01"); };
+  if (h.poolBand[0] < 9999 && h.poolBand[1] > 0) { const xa = L + doy(h.poolBand[0]) / 365 * (Rr - L), xb = L + (doy(h.poolBand[1]) + 1) / 365 * (Rr - L); s += `<rect x="${xa}" y="${T}" width="${xb - xa}" height="${B - T}" fill="#f3efe4"/>`; }
+  s += axisY(tk, Y, L, Rr, "kWh / jour");
+  MOIS.forEach((lab, m) => { s += `<text x="${X(m)}" y="${B + 16}" font-size="11" fill="${INK2}" text-anchor="middle">${lab}</text>`; });
+  const line = (arr, c) => `<path d="${arr.map((v, m) => (m ? "L" : "M") + X(m) + "," + Y(v)).join("")}" fill="none" stroke="${c}" stroke-width="2"/>` + arr.map((v, m) => `<circle cx="${X(m)}" cy="${Y(v)}" r="4" fill="${c}" stroke="#fff" stroke-width="2"/>`).join("");
+  s += line(h.refF, C1) + line(h.est, C2);
+  s += `<text x="${X(11) + 10}" y="${Y(h.refF[11]) + 4}" font-size="11.5" fill="#1f2a2e">Référence</text><text x="${X(11) + 10}" y="${Y(h.est[11]) + 4 + (Math.abs(Y(h.est[11]) - Y(h.refF[11])) < 14 ? -14 : 0)}" font-size="11.5" fill="#1f2a2e">Estimation actuelle</text>`;
+  MOIS.forEach((lab, m) => { s += `<rect x="${L + m / 12 * (Rr - L)}" y="${T}" width="${(Rr - L) / 12}" height="${B - T}" fill="transparent" data-tip="${esc(`<b>${lab}</b><br>Référence : ${nf1.format(h.refF[m])} kWh/j<br>Estimation actuelle : ${nf1.format(h.est[m])} kWh/j`)}"/>`; });
+  return `<div class="legend"><span><i style="background:${C1}"></i>Référence (avant le spa)</span><span><i style="background:${C2}"></i>Estimation actuelle (spa + piscine)</span><span><i style="background:#f3efe4;border:1px solid #e1ddd3"></i>Saison de piscine</span></div><svg viewBox="0 0 ${W} ${Hh}" class="chart" role="img" aria-label="Profil mensuel de consommation">${s}</svg>`;
+}
+
+function importerCSV(txt) {
+  let ajout = 0;
+  const existants = new Set(S.hq.releves.map(r => r.debut));
+  for (const line of txt.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+    const f = line.split(sep).map(x => x.trim());
+    const num = v => { if (v == null || v === "") return null; const x = Number(String(v).replace(/\s|\$/g, "").replace(sep !== "," ? "," : "\u0000", ".")); return isFinite(x) ? x : null; };
+    let r;
+    const m = f[0].match(/^(\d{4})[\/-](\d{2})[\/-](\d{2})\s*-\s*(\d{4})[\/-](\d{2})[\/-](\d{2})$/);
+    if (m) r = { debut: `${m[1]}-${m[2]}-${m[3]}`, fin: `${m[4]}-${m[5]}-${m[6]}`, kWh: num(f[2]), montant: num(f[4]) ?? num(f[3]), note: f[8] || f[5] || "" };
+    else if (validDate(f[0]) && validDate(f[1])) r = { debut: f[0].replace(/\//g, "-"), fin: f[1].replace(/\//g, "-"), kWh: num(f[2]), montant: num(f[3]), note: f[4] || "" };
+    else continue;
+    if (r.kWh == null || existants.has(r.debut)) continue;
+    S.hq.releves.push({ ...r, estime: /estim/i.test(r.note), exclure: /exclu/i.test(r.note) }); existants.add(r.debut); ajout++;
+  }
+  S.hq.releves.sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+  return ajout;
+}
+
+let tipEl;
+document.addEventListener("mouseover", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!tipEl) tipEl = document.getElementById("tip");
+  if (!t) { tipEl.style.opacity = 0; return; }
+  tipEl.innerHTML = t.dataset.tip; tipEl.style.opacity = 1;
+});
+document.addEventListener("mousemove", e => { if (tipEl && tipEl.style.opacity == 1) { const w = tipEl.offsetWidth; tipEl.style.left = Math.min(window.innerWidth - w - 8, e.clientX + 14) + "px"; tipEl.style.top = (e.clientY + 14) + "px"; } });
 
 /* ---------------- gabarits de champs ---------------- */
 function fld(label, path, o = {}) {
@@ -309,7 +529,7 @@ const E1 = () => `<span class="e1">${esc(S.parties.e1)}</span>`, E2 = () => `<sp
 /* ---------------- onglets ---------------- */
 const TABS = [
   ["dash", "Tableau de bord"], ["prop", "Propriété"], ["hyp", "Hypothèque"], ["agr", "Agrandissement"],
-  ["chf", "Chauffage"], ["eq", "Équipements"], ["chg", "Charges"], ["sc", "Scénarios"],
+  ["chf", "Chauffage"], ["eq", "Équipements"], ["chg", "Charges"], ["elec", "Électricité"], ["sc", "Scénarios"],
   ["proj", "Projection"], ["notes", "Notes & questions"], ["data", "Données"]
 ];
 
@@ -517,6 +737,104 @@ const VIEWS = {
     </div>`;
   },
 
+  elec() {
+    const H = S.hq;
+    return `
+    <div class="card"><h2>Portrait de la consommation</h2>
+      <div class="outs">
+        ${out("Relevés compilés", "hq.nbReleves", "n")}
+        ${out("Période couverte", "hq.periode", "t")}
+        ${out("12 derniers mois mesurés", "hq.k12", "kwh", 1)}
+        ${out("Coût des 12 derniers mois", "hq.m12", "m", 1)}
+        ${out("Moyenne des 5 dernières années complètes", "hq.moy5", "kwh")}
+        ${out("Prix moyen récent (taxes et frais inclus)", "hq.prixAuto", "m3")}
+      </div>
+      <p class="formula">Les montants des factures incluent la redevance d'abonnement et les taxes : le « prix moyen » est donc un coût tout compris par kWh.</p>
+    </div>
+    <div class="card"><h2>Consommation quotidienne par relevé</h2>
+      <div class="grid">${fld("Afficher depuis l'année", "hq.analyse.affichageDepuis", { ph: "ex. 2012" })}</div>
+      <div id="chTimeline"></div>
+      <p class="formula">Point plein : relevé réel · point vide : relevé estimé par Hydro-Québec · contour rouge : exclu de l'analyse (ex. rattrapage lors du changement de compteur en 2013). Survolez un point pour le détail.</p>
+      <h3>Événements</h3>
+      <div class="tw"><table><thead><tr><th style="width:170px">Date</th><th>Événement</th><th></th></tr></thead><tbody>
+      ${H.evenements.map((e, i) => `<tr><td>${tdIn(`hq.evenements.${i}.date`, "date")}</td><td>${tdIn(`hq.evenements.${i}.nom`, "text")}</td><td style="width:40px"><button class="btn x" data-act="del:hq.evenements:${i}">×</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn s" data-act="add:hq.evenements">+ Ajouter un événement</button></div>
+    </div>
+    <div class="card"><h2>Consommation par année civile</h2>
+      <div id="chAnnees"></div>
+      <p class="formula">Les relevés chevauchant deux années sont répartis au prorata des jours. Barre pâle : année incomplète, valeur annualisée.</p>
+      <details><summary>Tableau des années</summary><div class="tw"><table><thead><tr><th>Année</th><th class="n">Couverture</th><th class="n">kWh mesurés</th><th class="n">kWh/an (annualisé)</th><th class="n">kWh/jour</th><th class="n">Coût annualisé</th><th class="n">$/kWh</th></tr></thead><tbody id="tbAnnees"></tbody></table></div></details>
+    </div>
+    <div class="card"><h2>Impact du spa</h2>
+      <p class="hint">On compare chaque relevé après l'ajout du spa à ce qu'on aurait consommé normalement à la même saison, selon la période de référence.</p>
+      <div class="grid">
+        ${fld("Date d'ajout du spa", "hq.analyse.spaDate", { type: "date" })}
+        ${fld("Référence – début", "hq.analyse.refDebut", { type: "date" })}
+        ${fld("Référence – fin", "hq.analyse.refFin", { type: "date", hint: "Avant le spa, après les grosses rénovations" })}
+        ${fld("Méthode retenue", "hq.analyse.spaMethode", { type: "select", options: [["mesure", "Mesurée sur les factures"], ["type", "Valeur type saisie"]] })}
+        ${fld("Valeur type", "hq.analyse.spaKWhJourType", { suf: "kWh/jour", hint: "Selon la fiche du fabricant ou la consommation d'un spa comparable" })}
+      </div>
+      <div class="outs">
+        ${out("Écart mesuré", "hq.spaMes", "kwhj")} ${out("Écart mesuré sur un an", "hq.spaMesAn", "kwh")}
+        ${out("Valeur retenue sur un an", "hq.spaAn", "kwh", 1)} ${out("Coût annuel du spa", "hq.spaCout", "m", 1)}
+      </div>
+      <div class="tw"><table><thead><tr><th>Relevé</th><th class="n">Mesuré (kWh/j)</th><th class="n">Normal à cette saison</th><th class="n">Écart</th></tr></thead><tbody id="tbSpa"></tbody></table></div>
+      <p class="formula">Les relevés estimés par Hydro-Québec (août à décembre 2024) sont écartés. L'hiver pèse lourd : la part du chauffage au bois varie d'une année à l'autre et brouille la mesure.</p>
+    </div>
+    <div class="card"><h2>Impact de la piscine (thermopompe)</h2>
+      <div class="grid">
+        ${fld("Date de mise en service", "hq.analyse.piscineDate", { type: "date" })}
+        ${fld("Méthode retenue", "hq.analyse.piscineMethode", { type: "select", options: [["type", "Estimation thermopompe + filtreur"], ["mesure", "Mesurée sur les factures"]] })}
+      </div>
+      <h3>Thermopompe</h3><div class="grid">
+        ${fld("Début (MM-JJ)", "hq.analyse.thermoDebut", { type: "text", ph: "05-15" })}
+        ${fld("Fin (MM-JJ)", "hq.analyse.thermoFin", { type: "text", ph: "08-31" })}
+        ${fld("Consommation par saison", "hq.analyse.thermoKWhSaison", { suf: "kWh", hint: "Puissance électrique (kW) × heures de marche sur la saison" })}
+      </div>
+      <h3>Filtreur (pompe de filtration)</h3><div class="grid">
+        ${fld("Début (MM-JJ)", "hq.analyse.filtreDebut", { type: "text", ph: "05-15" })}
+        ${fld("Fin (MM-JJ)", "hq.analyse.filtreFin", { type: "text", ph: "10-17" })}
+        ${fld("Puissance de la pompe", "hq.analyse.filtreKW", { suf: "kW", hint: "Plaque signalétique : 1 HP ≈ 0,75 à 1,1 kW" })}
+        ${fld("Heures de marche par jour", "hq.analyse.filtreHeures", { suf: "h/j" })}
+      </div>
+      <div class="outs">
+        ${out("Écart mesuré par jour de saison", "hq.pisMesJ", "kwhj")} ${out("Écart mesuré sur une saison", "hq.pisSaisonMes", "kwh")}
+        ${out("Jours de thermopompe", "hq.thermoDays", "n")} ${out("Jours de filtration", "hq.filtreDays", "n")}
+        ${out("Thermopompe par saison", "hq.thermoSaison", "kwh")} ${out("Filtreur par saison", "hq.filtreSaison", "kwh")}
+        ${out("Valeur retenue par saison", "hq.pisSaison", "kwh", 1)} ${out("Coût par saison", "hq.pisCout", "m", 1)}
+      </div>
+      <div class="tw"><table><thead><tr><th>Relevé</th><th class="n">Mesuré (kWh/j)</th><th class="n">Attendu (référence + spa)</th><th class="n">Jours de piscine</th><th class="n">Écart par jour de piscine</th></tr></thead><tbody id="tbPis"></tbody></table></div>
+      <div class="note">Un seul relevé couvre la piscine (juin à août 2025, mise en service en juillet) : c'est trop peu pour mesurer. La mesure s'active à partir de 90 jours de saison couverts par des relevés réels. La saison 2026 (mi-mai à mi-octobre) suffira. Ajoutez les factures d'août 2025 et suivantes pour la confirmer. Note : l'« attendu » ajoute le spa au même niveau qu'en hiver, alors qu'un spa consomme moins l'été, ce qui sous-estime l'effet de la piscine.</div>
+    </div>
+    <div class="card"><h2>Consommation réaliste actuelle estimée</h2>
+      <div id="chProfil"></div>
+      <div class="grid" style="margin-top:12px">
+        ${fld("Prix par kWh (vide = prix moyen récent)", "hq.analyse.prixKWh", { suf: "$/kWh" })}
+        ${fld("Agrandissement – consommation", "hq.analyse.agrandKWhPi2", { suf: "kWh/pi²/an", hint: "Superficie prise dans l'onglet Agrandissement. Laisser vide si inconnu." })}
+      </div>
+      <div class="outs">
+        ${out("Maison sans spa ni piscine (référence)", "hq.refAn", "kwh")} ${out("+ Spa", "hq.spaAn", "kwh")} ${out("+ Piscine", "hq.pisSaison", "kwh")}
+        ${out("Total estimé par an", "hq.estAn", "kwh", 1)} ${out("Coût annuel estimé", "hq.estCout", "m", 1)} ${out("Par mois", "hq.estMois", "m")}
+        ${out("Prix utilisé", "hq.prix", "m3")} ${out("Ajout de l'agrandissement", "hq.agrK", "kwh")} ${out("Total avec agrandissement", "hq.totalAvecAgrCout", "m", 1)}
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn" data-act="elec2charges">Utiliser ce coût dans l'onglet Charges</button></div>
+      <p class="formula">Estimation = profil mensuel de la période de référence + spa (chaque jour) + piscine (mois de la saison seulement). À comparer avec les 12 derniers mois mesurés, qui incluent deux relevés estimés.</p>
+    </div>
+    <div class="card"><h2>Relevés Hydro-Québec</h2>
+      <details><summary>Voir et modifier les ${H.releves.length} relevés</summary>
+      <div class="tw"><table><thead><tr><th>Début</th><th>Fin</th><th class="n">kWh</th><th class="n">Montant</th><th class="n">kWh/j</th><th class="n">$/kWh</th><th>Estimé</th><th>Exclure</th><th>Note</th><th></th></tr></thead><tbody>
+      ${H.releves.map((r, i) => `<tr><td style="min-width:140px">${tdIn(`hq.releves.${i}.debut`, "date")}</td><td style="min-width:140px">${tdIn(`hq.releves.${i}.fin`, "date")}</td><td style="width:95px">${tdIn(`hq.releves.${i}.kWh`)}</td><td style="width:100px">${tdIn(`hq.releves.${i}.montant`)}</td><td class="n" data-o="hq.rel.${i}.kj" data-f="n">—</td><td class="n" data-o="hq.rel.${i}.pk" data-f="m3">—</td><td><input type="checkbox" data-k="hq.releves.${i}.estime"${r.estime ? " checked" : ""}></td><td><input type="checkbox" data-k="hq.releves.${i}.exclure"${r.exclure ? " checked" : ""}></td><td style="min-width:180px">${tdIn(`hq.releves.${i}.note`, "text")}</td><td><button class="btn x" data-act="del:hq.releves:${i}">×</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn s" data-act="add:hq.releves">+ Ajouter un relevé</button></div></details>
+      <h3>Importer des relevés</h3>
+      <p class="hint">Collez des lignes copiées de votre Excel (période « 2025/08/15-2025/10/14 », jours, kWh, …, montant) ou au format « début;fin;kWh;montant;note ». Les relevés déjà présents (même date de début) sont ignorés.</p>
+      <textarea id="csv" placeholder="2025-08-15;2025-10-14;3100;330,50;"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn s" data-act="csv">Importer le texte collé</button><button class="btn s" data-act="csvfile">Importer un fichier CSV…</button></div>
+      <input type="file" id="csvfile" accept=".csv,.txt,text/csv" hidden>
+    </div>`;
+  },
+
   sc() {
     return S.scenarios.map((s, i) => `
     <div class="card sc"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(s.nom)}</h2>
@@ -639,6 +957,12 @@ function refresh() {
   });
   const pb = $("#projBody");
   if (pb && R.sc[projSc]) pb.innerHTML = R.sc[projSc].proj.map(r => `<tr><td>${r.t}</td><td class="n">${fmt(r.val, "m")}</td><td class="n">${fmt(r.avoirE1, "m")}</td><td class="n">${fmt(r.solE2, "m")}</td><td class="n">${fmt(r.avoirE2, "m")}</td></tr>`).join("");
+  if (tab === "elec") {
+    $("#chTimeline").innerHTML = chartTimeline(R); $("#chAnnees").innerHTML = chartAnnees(R); $("#chProfil").innerHTML = chartProfil(R);
+    $("#tbAnnees").innerHTML = R.hq.annees.map(a => `<tr><td>${a.y}</td><td class="n">${nf0.format(a.cov)} %</td><td class="n">${nf0.format(a.kWh)}</td><td class="n">${nf0.format(a.annual)}</td><td class="n">${nf1.format(a.kj)}</td><td class="n">${nfM.format(a.annualM)}</td><td class="n">${fmt(a.pk, "m3")}</td></tr>`).join("");
+    $("#tbSpa").innerHTML = R.hq.spaRows.map(r => `<tr><td>${r.debut} → ${r.fin}</td><td class="n">${nf1.format(r.kj)}</td><td class="n">${nf1.format(r.ref)}</td><td class="n${r.ex < 0 ? " neg" : ""}">${r.ex >= 0 ? "+" : ""}${nf1.format(r.ex)}</td></tr>`).join("") || `<tr><td colspan="4" class="hint">Aucun relevé réel après la date du spa.</td></tr>`;
+    $("#tbPis").innerHTML = R.hq.pisRows.map(r => `<tr><td>${r.debut} → ${r.fin}</td><td class="n">${nf1.format(r.kj)}</td><td class="n">${nf1.format(r.ref)}</td><td class="n">${r.joursPiscine}</td><td class="n${r.exJ < 0 ? " neg" : ""}">${r.exJ >= 0 ? "+" : ""}${nf1.format(r.exJ)}</td></tr>`).join("") || `<tr><td colspan="5" class="hint">Aucun relevé après la mise en service.</td></tr>`;
+  }
   $("#statut").textContent = (dirty ? "● Modifications non enregistrées – " : "") + fichierNom + ".json";
 }
 
@@ -673,12 +997,22 @@ document.addEventListener("click", async e => {
       const arr = get(S, a1);
       if (a1 === "equipements") arr.push({ nom: "", valeur: null, statut: "conserve", pctE1: 100, entretienAnnuel: null, note: "" });
       else if (a1 === "charges") arr.push({ nom: "", montantAnnuel: null, cle: "superficie", pctE1: 50 });
+      else if (a1 === "hq.evenements") arr.push({ date: "", nom: "" });
+      else if (a1 === "hq.releves") arr.push({ debut: "", fin: "", kWh: null, montant: null, note: "", estime: false, exclure: false });
       else arr.push({ nom: "", montant: null });
       dirty = true; render(); break;
     }
     case "del": get(S, a1).splice(+a2, 1); dirty = true; render(); break;
     case "dup": { const c = JSON.parse(JSON.stringify(S.scenarios[+a1])); c.nom += " (copie)"; S.scenarios.splice(+a1 + 1, 0, c); dirty = true; render(); break; }
     case "newsc": S.scenarios.push(nouveauScenario("Scénario " + String.fromCharCode(65 + S.scenarios.length))); dirty = true; render(); break;
+    case "csv": { const k = importerCSV($("#csv").value); dirty = dirty || k > 0; toast(k + " relevé(s) ajouté(s)"); render(); break; }
+    case "csvfile": $("#csvfile").click(); break;
+    case "elec2charges": {
+      const R = compute(), val = Math.round(R.hq.totalAvecAgrCout);
+      let c = S.charges.find(x => /lectricit/i.test(x.nom));
+      if (!c) { c = { nom: "Électricité", montantAnnuel: null, cle: "superficie", pctE1: 50 }; S.charges.push(c); }
+      c.montantAnnuel = val; dirty = true; toast("Charge « " + c.nom + " » mise à " + nfM.format(val) + " / an"); refresh(); break;
+    }
     case "export": await exporter(false); break;
     case "share": await exporter(true); break;
     case "import": $("#file").click(); break;
@@ -705,6 +1039,11 @@ document.addEventListener("change", async e => {
     dirty = false; tab = "dash"; render(); toast("Fichier chargé");
   } catch (err) { toast(err.name === "OperationError" ? "Mot de passe incorrect" : "Impossible de lire ce fichier : " + err.message); }
   e.target.value = "";
+});
+
+document.addEventListener("change", async e => {
+  if (e.target.id !== "csvfile" || !e.target.files[0]) return;
+  const k = importerCSV(await e.target.files[0].text()); if (k) dirty = true; toast(k + " relevé(s) ajouté(s)"); e.target.value = ""; render();
 });
 
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
